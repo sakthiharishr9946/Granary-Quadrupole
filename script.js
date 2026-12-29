@@ -143,7 +143,62 @@
     };
   }
 
-  const CHAPTER_FACTORIES = [createChapter1, createChapter2];
+  function createChapter3() {
+    const pattern = "PCPPCPCCPCPPCPP"; // 15 stations, station #5 (index 4) locked
+    const stations = [];
+    const rowsY = [200, 360, 520];
+    const xs = [230, 410, 590, 770, 950];
+
+    for (let i = 0; i < pattern.length; i += 1) {
+      const row = Math.floor(i / 5);
+      const posInRow = i % 5;
+      const col = row % 2 === 0 ? posInRow : 4 - posInRow;
+      stations.push({
+        id: i + 1,
+        x: xs[col],
+        y: rowsY[row],
+        s: STATION_START_X + i * STATION_STEP_X,
+        polarity: pattern[i] === "P" ? "pink" : "cyan",
+        locked: i === 4, // locked station 5
+      });
+    }
+
+    return {
+      index: 2,
+      name: "Hammer Rush",
+      laneY: rowsY[0],
+      tubeRadius: TUBE_RADIUS,
+      timeLimit: 80,
+      lossLimit: 8,
+      starLossLimit: 2,
+      starTime: 35,
+      ionSpeed: 250,
+      unusedTools: 0,
+      gun: { x: 76, y: rowsY[0] },
+      bin: { x: 1170, y: rowsY[2], label: "RICE", quota: 16 },
+      paths: [
+        [
+          { x: 76, y: rowsY[0] },
+          { x: 1090, y: rowsY[0] },
+          { x: 1130, y: 245 },
+          { x: 1130, y: 315 },
+          { x: 1090, y: rowsY[1] },
+          { x: 120, y: rowsY[1] },
+          { x: 80, y: 405 },
+          { x: 80, y: 475 },
+          { x: 120, y: rowsY[2] },
+          { x: 1170, y: rowsY[2] },
+        ],
+      ],
+      hoppers: [
+        { id: 1, x: 680, y: rowsY[0], cycle: 9, closedDur: 4, warnLead: 1.5, widthRatio: 0.58, phaseOffset: 0 },
+        { id: 2, x: 500, y: rowsY[2], cycle: 9, closedDur: 4, warnLead: 1.5, widthRatio: 0.58, phaseOffset: 4.5 },
+      ],
+      stations,
+    };
+  }
+
+  const CHAPTER_FACTORIES = [createChapter1, createChapter2, createChapter3];
 
   const NEAR_OVERFLOW_RATIO = 0.88;
 
@@ -795,6 +850,47 @@
     );
   }
 
+  function getHopperState(hopper) {
+    const phase = (game.time + (hopper.phaseOffset || 0)) % hopper.cycle;
+    const closeStart = hopper.cycle - hopper.closedDur;
+    const warnStart = closeStart - hopper.warnLead;
+    if (phase >= closeStart) {
+      return { state: "closed", ratio: hopper.widthRatio, rem: hopper.cycle - phase };
+    }
+    if (phase >= warnStart) {
+      return { state: "warn", ratio: 1, rem: closeStart - phase };
+    }
+    return { state: "open", ratio: 1, rem: warnStart - phase };
+  }
+
+  function drawHoppers(p) {
+    if (!game.level.hoppers) return;
+    for (const h of game.level.hoppers) {
+      const hs = getHopperState(h);
+      const r = game.level.tubeRadius;
+      const jawDepth = hs.state === "closed" ? r * (1 - hs.ratio) : 0;
+      const color = hs.state === "closed" ? p.red : hs.state === "warn" ? p.orange : p.steel;
+
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.strokeStyle = p.ink;
+      ctx.lineWidth = 3;
+
+      // Top & bottom clamping jaws representing sideways narrowing to 58%
+      ctx.fillRect(h.x - 24, h.y - r - 10, 48, 12 + jawDepth);
+      ctx.strokeRect(h.x - 24, h.y - r - 10, 48, 12 + jawDepth);
+      ctx.fillRect(h.x - 24, h.y + r - 2 - jawDepth, 48, 12 + jawDepth);
+      ctx.strokeRect(h.x - 24, h.y + r - 2 - jawDepth, 48, 12 + jawDepth);
+
+      ctx.font = "900 11px 'RocknRoll One', sans-serif";
+      ctx.fillStyle = p.paper;
+      ctx.textAlign = "center";
+      const label = hs.state === "closed" ? `58% ${hs.rem.toFixed(1)}s` : hs.state === "warn" ? `WARN ${hs.rem.toFixed(1)}s` : `OPEN`;
+      ctx.fillText(label, h.x, h.y - r - 16);
+      ctx.restore();
+    }
+  }
+
   function drawPlay(p) {
     // Top HUD strip
     ctx.fillStyle = p.ink;
@@ -825,6 +921,7 @@
     // Chapter 1 straight lane tube (r=34), ion gun, 5 stations, rice bin
     drawTubePaths(p);
     drawBeamPreview(p);
+    drawHoppers(p);
     drawIonGun(p);
     drawRiceBin(p);
     drawStations(p);
