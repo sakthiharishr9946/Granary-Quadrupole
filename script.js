@@ -12,6 +12,7 @@
   const STATION_START_X = 110;
   const STATION_STEP_X = 220;
   const STATION_RADIUS = 26;
+  const STATION_HIT_RADIUS = 48;
 
   // Core game states
   const STATES = {
@@ -27,6 +28,7 @@
     cyan: "#00d4f5",
     gold: "#fbbf24",
     red: "#ef4444",
+    locked: "#64748b",
     ink: "#0f1320",
     paper: "#fff8ea",
     steel: "#475569",
@@ -85,6 +87,8 @@
     time: 0,
     ticks: 0,
     level: createChapter1(),
+    selectedIndex: 0,
+    hoveredIndex: -1,
     timer: 60,
     beamActive: false,
     collected: 0,
@@ -112,11 +116,26 @@
 
   function resetLevel() {
     game.level = createChapter1();
+    game.selectedIndex = 0;
+    game.hoveredIndex = -1;
     game.timer = 60;
     game.beamActive = false;
     game.collected = 0;
     game.quota = game.level.bin.quota;
     game.lost = 0;
+  }
+
+  function flipStation(index) {
+    const s = game.level.stations[index];
+    if (!s) return;
+    game.selectedIndex = index;
+    if (s.locked) {
+      game.statusBanner = `Station #${s.id} is LOCKED (grey) and cannot be flipped.`;
+      return;
+    }
+    s.polarity = s.polarity === "pink" ? "cyan" : "pink";
+    const dir = s.polarity === "pink" ? "sideways (↔)" : "up-down (↕)";
+    game.statusBanner = `Station #${s.id} → ${s.polarity.toUpperCase()} ${dir}`;
   }
 
   function setState(nextState, banner = "") {
@@ -322,33 +341,58 @@
   }
 
   function drawStations(p) {
-    game.level.stations.forEach((s) => {
-      const color = s.polarity === "pink" ? p.pink : p.cyan;
-      const letter = s.polarity === "pink" ? "P" : "C";
+    game.level.stations.forEach((s, idx) => {
+      const isSelected = idx === game.selectedIndex;
+      const isHovered = idx === game.hoveredIndex;
+      const isLocked = Boolean(s.locked);
+      const color = isLocked ? p.locked : s.polarity === "pink" ? p.pink : p.cyan;
+      const letter = isLocked ? "🔒" : s.polarity === "pink" ? "↔" : "↕";
 
-      // Vertical magnet brackets framing the tube lane
       ctx.save();
-      ctx.fillStyle = p.ink;
-      ctx.fillRect(s.x - 16, s.y - game.level.tubeRadius - 24, 32, 18);
-      ctx.fillRect(s.x - 16, s.y + game.level.tubeRadius + 6, 32, 18);
+
+      // 48px click hit-area ring when selected or hovered
+      if (isSelected || isHovered) {
+        const pulse = isSelected ? Math.sin(game.time * 7) * 3 : 0;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, STATION_HIT_RADIUS + pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = isSelected ? p.gold : p.paper;
+        ctx.lineWidth = isSelected ? 4 : 2;
+        ctx.setLineDash(isSelected ? [] : [6, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Direction-specific magnet brackets:
+      // Pink -> sideways (left/right brackets), Cyan -> up-down (top/bottom brackets)
       ctx.fillStyle = color;
       ctx.strokeStyle = p.ink;
       ctx.lineWidth = 3;
-      ctx.fillRect(s.x - 18, s.y - game.level.tubeRadius - 26, 32, 18);
-      ctx.strokeRect(s.x - 18, s.y - game.level.tubeRadius - 26, 32, 18);
-      ctx.fillRect(s.x - 18, s.y + game.level.tubeRadius + 4, 32, 18);
-      ctx.strokeRect(s.x - 18, s.y + game.level.tubeRadius + 4, 32, 18);
+
+      if (s.polarity === "cyan") {
+        // Up-down vertical focusing brackets
+        ctx.fillRect(s.x - 18, s.y - game.level.tubeRadius - 26, 36, 18);
+        ctx.strokeRect(s.x - 18, s.y - game.level.tubeRadius - 26, 36, 18);
+        ctx.fillRect(s.x - 18, s.y + game.level.tubeRadius + 6, 36, 18);
+        ctx.strokeRect(s.x - 18, s.y + game.level.tubeRadius + 6, 36, 18);
+      } else {
+        // Sideways horizontal focusing brackets (also used for locked stations)
+        ctx.fillRect(s.x - STATION_RADIUS - 22, s.y - 18, 16, 36);
+        ctx.strokeRect(s.x - STATION_RADIUS - 22, s.y - 18, 16, 36);
+        ctx.fillRect(s.x + STATION_RADIUS + 6, s.y - 18, 16, 36);
+        ctx.strokeRect(s.x + STATION_RADIUS + 6, s.y - 18, 16, 36);
+      }
       ctx.restore();
 
       // Clickable station badge
       drawBadge(s.x, s.y, STATION_RADIUS, color, letter, p);
 
-      // X coordinate label for clarity
+      // Station number & polarity label
       ctx.save();
       ctx.font = "700 12px 'RocknRoll One', sans-serif";
-      ctx.fillStyle = p.muted;
+      ctx.fillStyle = isSelected ? p.gold : p.muted;
       ctx.textAlign = "center";
-      ctx.fillText(`#${s.id} · ${s.x}px`, s.x, s.y + game.level.tubeRadius + 40);
+      const tag = isLocked ? "LOCK" : s.polarity === "pink" ? "PINK ↔" : "CYAN ↕";
+      ctx.fillText(`#${s.id} · ${tag}`, s.x, s.y + game.level.tubeRadius + 40);
       ctx.restore();
     });
   }
@@ -501,24 +545,44 @@
     ctx.fillText(`60 HZ · STATE: ${game.state.toUpperCase()}`, CANVAS_WIDTH - 18, CANVAS_HEIGHT - 14);
   }
 
-  // Click-to-flip magnet stations inside the canvas
+  function getCanvasCoords(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * (CANVAS_WIDTH / rect.width),
+      y: (event.clientY - rect.top) * (CANVAS_HEIGHT / rect.height),
+    };
+  }
+
+  function findStationAt(cx, cy) {
+    for (let i = 0; i < game.level.stations.length; i += 1) {
+      const s = game.level.stations[i];
+      if (Math.hypot(cx - s.x, cy - s.y) <= STATION_HIT_RADIUS) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Hover highlight with 48px hit area
+  canvas.addEventListener("mousemove", (event) => {
+    if (game.state !== STATES.PLAY) {
+      game.hoveredIndex = -1;
+      canvas.style.cursor = "default";
+      return;
+    }
+    const { x, y } = getCanvasCoords(event);
+    const idx = findStationAt(x, y);
+    game.hoveredIndex = idx;
+    canvas.style.cursor = idx >= 0 && !game.level.stations[idx].locked ? "pointer" : "default";
+  });
+
+  // Click-to-flip magnet stations (48px hit area)
   canvas.addEventListener("click", (event) => {
     if (game.state !== STATES.PLAY) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = CANVAS_WIDTH / rect.width;
-    const scaleY = CANVAS_HEIGHT / rect.height;
-    const cx = (event.clientX - rect.left) * scaleX;
-    const cy = (event.clientY - rect.top) * scaleY;
-
-    for (const s of game.level.stations) {
-      const dx = cx - s.x;
-      const dy = cy - s.y;
-      if (Math.hypot(dx, dy) <= STATION_RADIUS + 14 && !s.locked) {
-        s.polarity = s.polarity === "pink" ? "cyan" : "pink";
-        game.statusBanner = `Station #${s.id} flipped to ${s.polarity.toUpperCase()}`;
-        break;
-      }
+    const { x, y } = getCanvasCoords(event);
+    const idx = findStationAt(x, y);
+    if (idx >= 0) {
+      flipStation(idx);
     }
   });
 
@@ -561,16 +625,39 @@
   });
 
   window.addEventListener("keydown", (event) => {
+    const count = game.level.stations.length;
+
     if (event.code === "Space") {
       event.preventDefault();
       if (game.state === STATES.MENU) {
-        setState(STATES.PLAY, "Click any Pink station to flip it Cyan.");
+        setState(STATES.PLAY, "Click or press 1-5 + F to flip stations.");
       } else if (game.state === STATES.PLAY) {
         game.beamActive = !game.beamActive;
         game.statusBanner = game.beamActive ? "Ion beam released!" : "Beam paused (preview mode).";
       }
     } else if (event.key === "h" || event.key === "H") {
       game.statusBanner = `Hint: ${game.hintText}`;
+    } else if (game.state === STATES.PLAY) {
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        game.selectedIndex = (game.selectedIndex - 1 + count) % count;
+        const s = game.level.stations[game.selectedIndex];
+        game.statusBanner = `Selected Station #${s.id}${s.locked ? " (LOCKED)" : ""}`;
+      } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        game.selectedIndex = (game.selectedIndex + 1) % count;
+        const s = game.level.stations[game.selectedIndex];
+        game.statusBanner = `Selected Station #${s.id}${s.locked ? " (LOCKED)" : ""}`;
+      } else if (event.key === "f" || event.key === "F") {
+        flipStation(game.selectedIndex);
+      } else if (/^[1-9]$/.test(event.key)) {
+        const idx = Number(event.key) - 1;
+        if (idx < count) {
+          game.selectedIndex = idx;
+          const s = game.level.stations[idx];
+          game.statusBanner = `Selected Station #${s.id}${s.locked ? " (LOCKED)" : ""}`;
+        }
+      }
     }
   });
 
