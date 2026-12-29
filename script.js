@@ -199,7 +199,85 @@
     };
   }
 
-  const CHAPTER_FACTORIES = [createChapter1, createChapter2, createChapter3];
+  function createChapter4() {
+    const pattern = "PPPCPPPCCPCPP"; // 13 stations, station #2 (index 1) locked
+    const stations = [];
+    const trunkCoords = [
+      { x: 180, y: 360 },
+      { x: 300, y: 360 },
+      { x: 420, y: 360 },
+    ];
+    const riceCoords = [
+      { x: 560, y: 210 },
+      { x: 700, y: 210 },
+      { x: 840, y: 210 },
+      { x: 980, y: 210 },
+    ];
+    const wheatCoords = [
+      { x: 560, y: 470 },
+      { x: 680, y: 540 },
+      { x: 800, y: 540 },
+      { x: 910, y: 470 },
+      { x: 1010, y: 510 },
+      { x: 1090, y: 510 },
+    ];
+    const allCoords = [...trunkCoords, ...riceCoords, ...wheatCoords];
+
+    for (let i = 0; i < pattern.length; i += 1) {
+      const pt = allCoords[i];
+      stations.push({
+        id: i + 1,
+        x: pt.x,
+        y: pt.y,
+        s: STATION_START_X + i * STATION_STEP_X,
+        polarity: pattern[i] === "P" ? "pink" : "cyan",
+        locked: i === 1, // lock station 2
+      });
+    }
+
+    return {
+      index: 3,
+      name: "Two Bins One Beam",
+      laneY: 360,
+      tubeRadius: TUBE_RADIUS,
+      timeLimit: 100,
+      lossLimit: 10,
+      starLossLimit: 3,
+      starTime: 30,
+      ionSpeed: 250,
+      unusedTools: 1,
+      ionizerCharges: 1,
+      dualBins: true,
+      gun: { x: 76, y: 360 },
+      bin: { x: 1170, y: 210, label: "RICE", quota: 10 },
+      wheatBin: { x: 1170, y: 510, label: "WHEAT", quota: 10 },
+      paths: [
+        // Trunk + Rice branch
+        [
+          { x: 76, y: 360 },
+          { x: 470, y: 360 },
+          { x: 520, y: 210 },
+          { x: 1170, y: 210 },
+        ],
+        // Winding Wheat branch
+        [
+          { x: 470, y: 360 },
+          { x: 520, y: 470 },
+          { x: 640, y: 540 },
+          { x: 820, y: 540 },
+          { x: 920, y: 470 },
+          { x: 1020, y: 510 },
+          { x: 1170, y: 510 },
+        ],
+      ],
+      hoppers: [
+        { id: 1, x: 730, y: 540, cycle: 10, closedDur: 4, warnLead: 1.5, widthRatio: 0.56, phaseOffset: 0 },
+      ],
+      stations,
+    };
+  }
+
+  const CHAPTER_FACTORIES = [createChapter1, createChapter2, createChapter3, createChapter4];
 
   const NEAR_OVERFLOW_RATIO = 0.88;
 
@@ -215,6 +293,8 @@
     timer: 60,
     beamActive: false,
     collected: 0,
+    wheatCollected: 0,
+    nextBranch: "rice",
     quota: 10,
     lost: 0,
     lossLimit: 8,
@@ -255,6 +335,8 @@
     game.timer = game.level.timeLimit;
     game.beamActive = false;
     game.collected = 0;
+    game.wheatCollected = 0;
+    game.nextBranch = "rice";
     game.quota = game.level.bin.quota;
     game.lost = 0;
     game.lossLimit = game.level.lossLimit;
@@ -426,12 +508,15 @@
         game.ionSpawnTimer += dt;
         if (game.ionSpawnTimer >= ION_SPAWN_INTERVAL) {
           game.ionSpawnTimer -= ION_SPAWN_INTERVAL;
+          const branch = game.level.dualBins ? game.nextBranch : "rice";
+          game.nextBranch = branch === "rice" ? "wheat" : "rice";
           game.ions.push({
             x: game.level.gun.x + 26,
             ox: (Math.random() * 2 - 1) * PROBE_OFFSET,
             sdx: (Math.random() * 2 - 1) * PROBE_SLOPE,
             oy: (Math.random() * 2 - 1) * PROBE_OFFSET,
             sdy: (Math.random() * 2 - 1) * PROBE_SLOPE,
+            branch,
             nextStationIdx: 0,
           });
         }
@@ -471,9 +556,13 @@
           continue;
         }
 
-        // Check bin arrival
+        // Check bin arrival (dual-bin alternates between Rice and Wheat)
         if (ion.x >= endX) {
-          game.collected += 1;
+          if (game.level.dualBins && ion.branch === "wheat") {
+            game.wheatCollected += 1;
+          } else {
+            game.collected += 1;
+          }
         } else {
           remaining.push(ion);
         }
@@ -485,7 +574,10 @@
         .map((z) => ({ ...z, life: z.life - dt }))
         .filter((z) => z.life > 0);
 
-      if (game.collected >= game.quota) {
+      const quotaMet = game.level.dualBins
+        ? game.collected >= game.quota && game.wheatCollected >= game.level.wheatBin.quota
+        : game.collected >= game.quota;
+      if (quotaMet) {
         calculateWinResult();
         setState(
           STATES.RESULT,
@@ -780,6 +872,30 @@
     ctx.restore();
   }
 
+  function drawWheatBin(p) {
+    if (!game.level.wheatBin) return;
+    const { x, y, label, quota } = game.level.wheatBin;
+    ctx.save();
+    ctx.fillStyle = p.ink;
+    ctx.fillRect(x - 38, y - 54, 86, 114);
+    ctx.fillStyle = "#fde68a";
+    ctx.strokeStyle = p.ink;
+    ctx.lineWidth = 4;
+    ctx.fillRect(x - 42, y - 58, 86, 114);
+    ctx.strokeRect(x - 42, y - 58, 86, 114);
+    ctx.fillStyle = p.orange;
+    ctx.fillRect(x - 42, y - 58, 86, 22);
+    ctx.strokeRect(x - 42, y - 58, 86, 22);
+    ctx.font = "900 15px 'Dela Gothic One', 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = p.ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x + 1, y + 2);
+    ctx.font = "700 14px 'RocknRoll One', sans-serif";
+    ctx.fillText(`${game.wheatCollected}/${quota}`, x + 1, y + 30);
+    ctx.restore();
+  }
+
   function drawRiceBin(p) {
     const { x, y, label } = game.level.bin;
     ctx.save();
@@ -962,9 +1078,12 @@
 
     ctx.textAlign = "center";
     ctx.fillStyle = p.cyan;
-    ctx.fillText(`RICE ${game.collected}/${game.quota}`, CANVAS_WIDTH / 2 - 70, 53);
+    const binHud = game.level.dualBins
+      ? `RICE ${game.collected}/${game.quota} · WHEAT ${game.wheatCollected}/${game.level.wheatBin.quota}`
+      : `RICE ${game.collected}/${game.quota}`;
+    ctx.fillText(binHud, CANVAS_WIDTH / 2 - 70, 53);
     ctx.fillStyle = p.red;
-    ctx.fillText(`LOSS ${game.lost}/${game.lossLimit}`, CANVAS_WIDTH / 2 + 120, 53);
+    ctx.fillText(`LOSS ${game.lost}/${game.lossLimit}`, CANVAS_WIDTH / 2 + 170, 53);
 
     ctx.textAlign = "right";
     ctx.fillStyle = game.timer <= 10 ? p.red : p.pink;
@@ -976,6 +1095,7 @@
     drawHoppers(p);
     drawIonGun(p);
     drawRiceBin(p);
+    drawWheatBin(p);
     drawStations(p);
 
     // Ionizer HUD chip (clickable or Q)
