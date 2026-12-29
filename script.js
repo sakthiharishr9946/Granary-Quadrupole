@@ -96,6 +96,55 @@
     };
   }
 
+  function createChapter2() {
+    const pattern = "PPCPPCCPCC";
+    const stations = [];
+    const topY = 250;
+    const botY = 470;
+    const xs = [230, 410, 590, 770, 950];
+
+    for (let i = 0; i < pattern.length; i += 1) {
+      const isTop = i < 5;
+      const col = isTop ? i : 4 - (i - 5);
+      stations.push({
+        id: i + 1,
+        x: xs[col],
+        y: isTop ? topY : botY,
+        s: STATION_START_X + i * STATION_STEP_X,
+        polarity: pattern[i] === "P" ? "pink" : "cyan",
+        locked: false,
+      });
+    }
+
+    return {
+      index: 1,
+      name: "The Long Way Down",
+      laneY: topY,
+      tubeRadius: TUBE_RADIUS,
+      timeLimit: 75,
+      lossLimit: 8,
+      starLossLimit: 2,
+      starTime: 40,
+      ionSpeed: 250,
+      unusedTools: 0,
+      gun: { x: 76, y: topY },
+      bin: { x: 76, y: botY, label: "RICE", quota: 14 },
+      paths: [
+        [
+          { x: 76, y: topY },
+          { x: 1090, y: topY },
+          { x: 1130, y: 310 },
+          { x: 1130, y: 410 },
+          { x: 1090, y: botY },
+          { x: 76, y: botY },
+        ],
+      ],
+      stations,
+    };
+  }
+
+  const CHAPTER_FACTORIES = [createChapter1, createChapter2];
+
   const NEAR_OVERFLOW_RATIO = 0.88;
 
   const game = {
@@ -103,6 +152,7 @@
     state: STATES.MENU,
     time: 0,
     ticks: 0,
+    levelIndex: 0,
     level: createChapter1(),
     selectedIndex: 0,
     hoveredIndex: -1,
@@ -139,8 +189,9 @@
     };
   }
 
-  function resetLevel() {
-    game.level = createChapter1();
+  function resetLevel(index = game.levelIndex) {
+    game.levelIndex = Math.max(0, Math.min(CHAPTER_FACTORIES.length - 1, index));
+    game.level = CHAPTER_FACTORIES[game.levelIndex]();
     game.selectedIndex = 0;
     game.hoveredIndex = -1;
     game.timer = game.level.timeLimit;
@@ -203,6 +254,12 @@
   }
 
   function startBeamAction() {
+    if (game.state === STATES.RESULT) {
+      const next = (game.levelIndex + 1) % CHAPTER_FACTORIES.length;
+      resetLevel(next);
+      setState(STATES.PLAY, `Chapter ${next + 1}: ${game.level.name}`);
+      return;
+    }
     if (game.state !== STATES.PLAY) {
       setState(STATES.PLAY, getFitMessage());
       return;
@@ -929,7 +986,9 @@
   });
 
   document.getElementById("btnChapters")?.addEventListener("click", () => {
-    setState(STATES.MENU, "Chapters: 1 First Light · 2 Long Way Down · 3 Hammer Rush · 4 Two Bins · 5 Kibigaoka");
+    const next = (game.levelIndex + 1) % CHAPTER_FACTORIES.length;
+    game.levelIndex = next;
+    setState(STATES.PLAY, `Chapter ${next + 1}: ${game.level.name} — ${game.level.stations.length} stations`);
   });
 
   window.addEventListener("keydown", (event) => {
