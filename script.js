@@ -14,6 +14,12 @@
   const STATION_RADIUS = 26;
   const STATION_HIT_RADIUS = 48;
 
+  // Thin-lens quadrupole optics constants
+  const FOCAL_LENGTH = 220;
+  const OPTICS_STEP = 4;
+  const PROBE_OFFSET = 8;
+  const PROBE_SLOPE = 0.02;
+
   // Core game states
   const STATES = {
     MENU: "menu",
@@ -243,40 +249,117 @@
     });
   }
 
+  // Trace thin-lens quadrupole beam optics in 4px drift steps
+  function traceBeamOptics() {
+    const startX = game.level.gun.x + 26;
+    const endX = game.level.bin.x - 42;
+    const stations = game.level.stations;
+
+    // Two probes per plane: offset=8 (slope=0) and slope=0.02 (offset=0)
+    const ox = { val: PROBE_OFFSET, slope: 0 };
+    const sx = { val: 0, slope: PROBE_SLOPE };
+    const oy = { val: PROBE_OFFSET, slope: 0 };
+    const sy = { val: 0, slope: PROBE_SLOPE };
+
+    const samples = [];
+    let nextStationIdx = 0;
+
+    for (let px = startX; px <= endX; px += OPTICS_STEP) {
+      // Apply thin-lens kick when crossing a magnet station
+      while (nextStationIdx < stations.length && px >= stations[nextStationIdx].x) {
+        const st = stations[nextStationIdx];
+        const polarity = st.polarity === "pink" ? 1 : -1;
+        // x slope changes by -p * x / 220; y slope changes by +p * y / 220
+        ox.slope += (-polarity * ox.val) / FOCAL_LENGTH;
+        sx.slope += (-polarity * sx.val) / FOCAL_LENGTH;
+        oy.slope += (polarity * oy.val) / FOCAL_LENGTH;
+        sy.slope += (polarity * sy.val) / FOCAL_LENGTH;
+        nextStationIdx += 1;
+      }
+
+      // Sum absolute envelopes for each plane
+      const envX = Math.abs(ox.val) + Math.abs(sx.val);
+      const envY = Math.abs(oy.val) + Math.abs(sy.val);
+      samples.push({ x: px, envX, envY });
+
+      // Drift offsets in 4px steps
+      ox.val += ox.slope * OPTICS_STEP;
+      sx.val += sx.slope * OPTICS_STEP;
+      oy.val += oy.slope * OPTICS_STEP;
+      sy.val += sy.slope * OPTICS_STEP;
+    }
+
+    return samples;
+  }
+
+  function drawRibbon(samples, laneY, key, color, p) {
+    if (samples.length < 2) return;
+
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < samples.length; i += 1) {
+      const s = samples[i];
+      const half = Math.min(game.level.tubeRadius + 18, s[key]);
+      if (i === 0) ctx.moveTo(s.x, laneY - half);
+      else ctx.lineTo(s.x, laneY - half);
+    }
+    for (let i = samples.length - 1; i >= 0; i -= 1) {
+      const s = samples[i];
+      const half = Math.min(game.level.tubeRadius + 18, s[key]);
+      ctx.lineTo(s.x, laneY + half);
+    }
+    ctx.closePath();
+
+    const pulse = game.beamActive ? 0.42 : 0.28 + 0.08 * Math.sin(game.time * 6);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = pulse;
+    ctx.fill();
+
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = game.beamActive ? 3 : 2;
+    ctx.stroke();
+
+    // Mark wall-clip zones with a subtle red warning highlight
+    ctx.strokeStyle = p.red;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    let inClip = false;
+    for (let i = 0; i < samples.length; i += 1) {
+      const s = samples[i];
+      if (s[key] > game.level.tubeRadius) {
+        if (!inClip) {
+          ctx.moveTo(s.x, laneY - game.level.tubeRadius);
+          inClip = true;
+        } else {
+          ctx.lineTo(s.x, laneY - game.level.tubeRadius);
+        }
+      } else {
+        inClip = false;
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawBeamPreview(p) {
     const gun = game.level.gun;
     const bin = game.level.bin;
-    const stations = game.level.stations;
+    const samples = traceBeamOptics();
 
-    // Simple visual envelope showing pink/cyan polarity along the straight lane
+    // Draw pink (X/sideways) and cyan (Y/up-down) envelope ribbons
+    drawRibbon(samples, gun.y, "envX", p.pink, p);
+    drawRibbon(samples, gun.y, "envY", p.cyan, p);
+
+    // Center beam axis line
     ctx.save();
     ctx.lineCap = "round";
-    const glow = 0.72 + 0.28 * Math.sin(game.time * 8);
-    ctx.globalAlpha = glow;
-
-    let prevX = gun.x + 26;
-    let halfH = 10;
-
-    stations.forEach((s) => {
-      const nextX = s.x;
-      ctx.strokeStyle = game.beamActive ? p.gold : p.cyan;
-      ctx.lineWidth = Math.max(4, halfH);
-      ctx.setLineDash(game.beamActive ? [] : [14, 10]);
-      ctx.beginPath();
-      ctx.moveTo(prevX, gun.y);
-      ctx.lineTo(nextX, s.y);
-      ctx.stroke();
-
-      // Pink widens vertically; cyan focuses vertically
-      halfH = s.polarity === "pink" ? Math.min(26, halfH + 6) : Math.max(6, halfH - 6);
-      prevX = nextX;
-    });
-
-    ctx.strokeStyle = game.beamActive ? p.gold : p.cyan;
-    ctx.lineWidth = Math.max(4, halfH);
-    ctx.setLineDash(game.beamActive ? [] : [14, 10]);
+    ctx.strokeStyle = game.beamActive ? p.gold : p.paper;
+    ctx.globalAlpha = game.beamActive ? 0.95 : 0.65;
+    ctx.lineWidth = game.beamActive ? 4 : 2;
+    ctx.setLineDash(game.beamActive ? [] : [12, 10]);
     ctx.beginPath();
-    ctx.moveTo(prevX, gun.y);
+    ctx.moveTo(gun.x + 26, gun.y);
     ctx.lineTo(bin.x - 42, bin.y);
     ctx.stroke();
     ctx.restore();
