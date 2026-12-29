@@ -19,6 +19,8 @@
   const OPTICS_STEP = 4;
   const PROBE_OFFSET = 8;
   const PROBE_SLOPE = 0.02;
+  const ION_SPAWN_INTERVAL = 0.42;
+  const ION_SPEED = 360;
 
   // Core game states
   const STATES = {
@@ -106,6 +108,7 @@
     lossLimit: 10,
     ionSpawnTimer: 0,
     ions: [],
+    zaps: [],
     lastFit: "overflow",
     lastMaxEnv: 0,
     hintText: "Chapter 1: Alternate Pink ↔ and Cyan ↕ (P · C · P · C · P).",
@@ -138,6 +141,7 @@
     game.lost = 0;
     game.ionSpawnTimer = 0;
     game.ions = [];
+    game.zaps = [];
     updateBeamFit();
   }
 
@@ -228,34 +232,67 @@
     if (game.state === STATES.PLAY) {
       game.timer = Math.max(0, game.timer - dt);
 
-      // Update active ion beam pulses
+      // Update active ion beam pulses (spawn every 0.42s with random offset/slope)
       if (game.beamActive) {
         game.ionSpawnTimer += dt;
-        if (game.ionSpawnTimer >= 0.22) {
-          game.ionSpawnTimer = 0;
+        if (game.ionSpawnTimer >= ION_SPAWN_INTERVAL) {
+          game.ionSpawnTimer -= ION_SPAWN_INTERVAL;
           game.ions.push({
-            x: game.level.gun.x + 30,
-            y: game.level.gun.y + (Math.random() - 0.5) * 14,
-            speed: 440,
+            x: game.level.gun.x + 26,
+            ox: (Math.random() * 2 - 1) * PROBE_OFFSET,
+            sdx: (Math.random() * 2 - 1) * PROBE_SLOPE,
+            oy: (Math.random() * 2 - 1) * PROBE_OFFSET,
+            sdy: (Math.random() * 2 - 1) * PROBE_SLOPE,
+            nextStationIdx: 0,
           });
         }
       }
 
       const endX = game.level.bin.x - 42;
+      const stations = game.level.stations;
       const remaining = [];
       for (const ion of game.ions) {
-        ion.x += ion.speed * dt;
+        const dx = ION_SPEED * dt;
+        ion.x += dx;
+
+        // Apply identical thin-lens quadrupole kick when crossing a station
+        while (ion.nextStationIdx < stations.length && ion.x >= stations[ion.nextStationIdx].x) {
+          const st = stations[ion.nextStationIdx];
+          const polarity = st.polarity === "pink" ? 1 : -1;
+          ion.sdx += (-polarity * ion.ox) / FOCAL_LENGTH;
+          ion.sdy += (polarity * ion.oy) / FOCAL_LENGTH;
+          ion.nextStationIdx += 1;
+        }
+
+        // Drift transverse offsets
+        ion.ox += ion.sdx * dx;
+        ion.oy += ion.sdy * dx;
+
+        // Check tube-wall loss -> zap effect
+        if (Math.abs(ion.ox) > game.level.tubeRadius || Math.abs(ion.oy) > game.level.tubeRadius) {
+          game.lost += 1;
+          const clampedY = Math.max(-game.level.tubeRadius, Math.min(game.level.tubeRadius, ion.oy));
+          game.zaps.push({
+            x: ion.x,
+            y: game.level.gun.y + clampedY,
+            life: 0.35,
+          });
+          continue;
+        }
+
+        // Check bin arrival
         if (ion.x >= endX) {
-          if (game.lastFit === "overflow") {
-            game.lost += 1;
-          } else {
-            game.collected += 1;
-          }
+          game.collected += 1;
         } else {
           remaining.push(ion);
         }
       }
       game.ions = remaining;
+
+      // Update zap spark lifetimes
+      game.zaps = game.zaps
+        .map((z) => ({ ...z, life: z.life - dt }))
+        .filter((z) => z.life > 0);
 
       if (game.timer <= 0) {
         setState(STATES.LOSE, "Time ran out before the rice bin quota was reached.");
@@ -486,16 +523,35 @@
     ctx.stroke();
     ctx.restore();
 
-    // Active ion pulses
+    // Active ion pulses following thin-lens optics
     ctx.save();
     for (const ion of game.ions) {
+      const py = gun.y + ion.oy;
       ctx.beginPath();
-      ctx.arc(ion.x, ion.y, 7, 0, Math.PI * 2);
-      ctx.fillStyle = game.lastFit === "overflow" ? p.red : p.gold;
+      ctx.arc(ion.x, py, 6, 0, Math.PI * 2);
+      ctx.fillStyle = p.gold;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = p.ink;
       ctx.stroke();
+    }
+
+    // Tube-wall zap effects
+    for (const z of game.zaps) {
+      const alpha = Math.max(0, z.life / 0.35);
+      const r = 10 + (1 - alpha) * 18;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = p.red;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.font = "900 14px 'Bangers', 'Dela Gothic One', sans-serif";
+      ctx.fillStyle = p.gold;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("ZAP!", z.x, z.y - 16);
     }
     ctx.restore();
   }
