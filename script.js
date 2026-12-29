@@ -33,6 +33,7 @@
     pink: "#ff3e9d",
     cyan: "#00d4f5",
     gold: "#fbbf24",
+    orange: "#f97316",
     red: "#ef4444",
     locked: "#64748b",
     ink: "#0f1320",
@@ -87,6 +88,8 @@
     };
   }
 
+  const NEAR_OVERFLOW_RATIO = 0.88;
+
   const game = {
     theme: "dark",
     state: STATES.MENU,
@@ -101,7 +104,11 @@
     quota: 20,
     lost: 0,
     lossLimit: 10,
-    hintText: "Alternate Pink and Cyan stations to keep the beam centered.",
+    ionSpawnTimer: 0,
+    ions: [],
+    lastFit: "overflow",
+    lastMaxEnv: 0,
+    hintText: "Chapter 1: Alternate Pink ↔ and Cyan ↕ (P · C · P · C · P).",
     statusBanner: "",
   };
 
@@ -129,6 +136,68 @@
     game.collected = 0;
     game.quota = game.level.bin.quota;
     game.lost = 0;
+    game.ionSpawnTimer = 0;
+    game.ions = [];
+    updateBeamFit();
+  }
+
+  function updateBeamFit() {
+    const samples = traceBeamOptics();
+    let maxEnv = 0;
+    for (const s of samples) {
+      if (s.envX > maxEnv) maxEnv = s.envX;
+      if (s.envY > maxEnv) maxEnv = s.envY;
+    }
+    game.lastMaxEnv = maxEnv;
+    const nearThreshold = game.level.tubeRadius * NEAR_OVERFLOW_RATIO;
+    if (maxEnv > game.level.tubeRadius) {
+      game.lastFit = "overflow";
+    } else if (maxEnv >= nearThreshold) {
+      game.lastFit = "near";
+    } else {
+      game.lastFit = "good";
+    }
+    return samples;
+  }
+
+  function getFitMessage() {
+    const pct = Math.round((game.lastMaxEnv / game.level.tubeRadius) * 100);
+    if (game.lastFit === "overflow") {
+      return `OVERFLOW (${pct}% radius) — Beam hits the wall! Flip a station.`;
+    }
+    if (game.lastFit === "near") {
+      return `NEAR OVERFLOW (${pct}% radius) — Orange warning near 88% wall limit.`;
+    }
+    return `GOOD FIT (${pct}% radius) — Beam clears the tube! Press Space to Start Beam.`;
+  }
+
+  function startBeamAction() {
+    if (game.state !== STATES.PLAY) {
+      setState(STATES.PLAY, getFitMessage());
+      return;
+    }
+    game.beamActive = !game.beamActive;
+    if (game.beamActive) {
+      game.statusBanner =
+        game.lastFit === "overflow"
+          ? "Beam started — OVERFLOW! Ions are hitting the tube wall!"
+          : "Beam started — Ions flowing into the Rice bin!";
+    } else {
+      game.statusBanner = `Beam paused — ${getFitMessage()}`;
+    }
+  }
+
+  function showChapter1Hint() {
+    // Expected alternating pattern: Pink, Cyan, Pink, Cyan, Pink
+    const expected = ["pink", "cyan", "pink", "cyan", "pink"];
+    const nextIdx = game.level.stations.findIndex((s, i) => s.polarity !== expected[i]);
+    if (nextIdx >= 0) {
+      game.selectedIndex = nextIdx;
+      const target = expected[nextIdx].toUpperCase();
+      game.statusBanner = `Hint: Chapter 1 alternates colors (P-C-P-C-P). Flip Station #${nextIdx + 1} to ${target}.`;
+    } else {
+      game.statusBanner = "Hint: Alternating pattern complete (P-C-P-C-P)! Press Space to Start Beam.";
+    }
   }
 
   function flipStation(index) {
@@ -158,6 +227,36 @@
 
     if (game.state === STATES.PLAY) {
       game.timer = Math.max(0, game.timer - dt);
+
+      // Update active ion beam pulses
+      if (game.beamActive) {
+        game.ionSpawnTimer += dt;
+        if (game.ionSpawnTimer >= 0.22) {
+          game.ionSpawnTimer = 0;
+          game.ions.push({
+            x: game.level.gun.x + 30,
+            y: game.level.gun.y + (Math.random() - 0.5) * 14,
+            speed: 440,
+          });
+        }
+      }
+
+      const endX = game.level.bin.x - 42;
+      const remaining = [];
+      for (const ion of game.ions) {
+        ion.x += ion.speed * dt;
+        if (ion.x >= endX) {
+          if (game.lastFit === "overflow") {
+            game.lost += 1;
+          } else {
+            game.collected += 1;
+          }
+        } else {
+          remaining.push(ion);
+        }
+      }
+      game.ions = remaining;
+
       if (game.timer <= 0) {
         setState(STATES.LOSE, "Time ran out before the rice bin quota was reached.");
       } else if (game.lost >= game.lossLimit) {
@@ -320,32 +419,55 @@
     ctx.lineWidth = game.beamActive ? 3 : 2;
     ctx.stroke();
 
-    // Mark wall-clip zones with a subtle red warning highlight
-    ctx.strokeStyle = p.red;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    let inClip = false;
-    for (let i = 0; i < samples.length; i += 1) {
-      const s = samples[i];
-      if (s[key] > game.level.tubeRadius) {
-        if (!inClip) {
-          ctx.moveTo(s.x, laneY - game.level.tubeRadius);
-          inClip = true;
+    // Mark near-overflow (>= 88% radius) orange and overflow (> 100% radius) red
+    const nearLimit = game.level.tubeRadius * NEAR_OVERFLOW_RATIO;
+    const drawThresholdSegment = (predicate, strokeColor, lineWidth) => {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      let active = false;
+      for (let i = 0; i < samples.length; i += 1) {
+        const s = samples[i];
+        if (predicate(s[key])) {
+          if (!active) {
+            ctx.moveTo(s.x, laneY - Math.min(game.level.tubeRadius, s[key]));
+            active = true;
+          } else {
+            ctx.lineTo(s.x, laneY - Math.min(game.level.tubeRadius, s[key]));
+          }
         } else {
-          ctx.lineTo(s.x, laneY - game.level.tubeRadius);
+          active = false;
         }
-      } else {
-        inClip = false;
       }
-    }
-    ctx.stroke();
+      ctx.stroke();
+
+      ctx.beginPath();
+      active = false;
+      for (let i = 0; i < samples.length; i += 1) {
+        const s = samples[i];
+        if (predicate(s[key])) {
+          if (!active) {
+            ctx.moveTo(s.x, laneY + Math.min(game.level.tubeRadius, s[key]));
+            active = true;
+          } else {
+            ctx.lineTo(s.x, laneY + Math.min(game.level.tubeRadius, s[key]));
+          }
+        } else {
+          active = false;
+        }
+      }
+      ctx.stroke();
+    };
+
+    drawThresholdSegment((v) => v >= nearLimit && v <= game.level.tubeRadius, p.orange, 4);
+    drawThresholdSegment((v) => v > game.level.tubeRadius, p.red, 5);
     ctx.restore();
   }
 
   function drawBeamPreview(p) {
     const gun = game.level.gun;
     const bin = game.level.bin;
-    const samples = traceBeamOptics();
+    const samples = updateBeamFit();
 
     // Draw pink (X/sideways) and cyan (Y/up-down) envelope ribbons
     drawRibbon(samples, gun.y, "envX", p.pink, p);
@@ -362,6 +484,19 @@
     ctx.moveTo(gun.x + 26, gun.y);
     ctx.lineTo(bin.x - 42, bin.y);
     ctx.stroke();
+    ctx.restore();
+
+    // Active ion pulses
+    ctx.save();
+    for (const ion of game.ions) {
+      ctx.beginPath();
+      ctx.arc(ion.x, ion.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = game.lastFit === "overflow" ? p.red : p.gold;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = p.ink;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -688,7 +823,7 @@
   }
 
   document.getElementById("btnStart")?.addEventListener("click", () => {
-    setState(STATES.PLAY, "Click any Pink station to flip it Cyan.");
+    startBeamAction();
   });
 
   document.getElementById("btnContinue")?.addEventListener("click", () => {
@@ -700,7 +835,7 @@
   });
 
   document.getElementById("btnHint")?.addEventListener("click", () => {
-    game.statusBanner = `Hint: ${game.hintText}`;
+    showChapter1Hint();
   });
 
   document.getElementById("btnChapters")?.addEventListener("click", () => {
@@ -712,14 +847,9 @@
 
     if (event.code === "Space") {
       event.preventDefault();
-      if (game.state === STATES.MENU) {
-        setState(STATES.PLAY, "Click or press 1-5 + F to flip stations.");
-      } else if (game.state === STATES.PLAY) {
-        game.beamActive = !game.beamActive;
-        game.statusBanner = game.beamActive ? "Ion beam released!" : "Beam paused (preview mode).";
-      }
+      startBeamAction();
     } else if (event.key === "h" || event.key === "H") {
-      game.statusBanner = `Hint: ${game.hintText}`;
+      showChapter1Hint();
     } else if (game.state === STATES.PLAY) {
       if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         event.preventDefault();
