@@ -78,8 +78,14 @@
       name: "First Light",
       laneY,
       tubeRadius: TUBE_RADIUS,
+      timeLimit: 60,
+      lossLimit: 8,
+      starLossLimit: 2,
+      starTime: 35,
+      ionSpeed: 240,
+      unusedTools: 0,
       gun: { x: 48, y: laneY },
-      bin: { x: 1172, y: laneY, label: "RICE", quota: 20 },
+      bin: { x: 1172, y: laneY, label: "RICE", quota: 10 },
       paths: [
         [
           { x: 48, y: laneY },
@@ -103,9 +109,12 @@
     timer: 60,
     beamActive: false,
     collected: 0,
-    quota: 20,
+    quota: 10,
     lost: 0,
-    lossLimit: 10,
+    lossLimit: 8,
+    stars: 0,
+    score: 0,
+    unusedTools: 0,
     ionSpawnTimer: 0,
     ions: [],
     zaps: [],
@@ -134,15 +143,33 @@
     game.level = createChapter1();
     game.selectedIndex = 0;
     game.hoveredIndex = -1;
-    game.timer = 60;
+    game.timer = game.level.timeLimit;
     game.beamActive = false;
     game.collected = 0;
     game.quota = game.level.bin.quota;
     game.lost = 0;
+    game.lossLimit = game.level.lossLimit;
+    game.unusedTools = game.level.unusedTools;
+    game.stars = 0;
+    game.score = 0;
     game.ionSpawnTimer = 0;
     game.ions = [];
     game.zaps = [];
     updateBeamFit();
+  }
+
+  function calculateWinResult() {
+    const secsLeft = Math.max(0, Math.floor(game.timer));
+    let stars = 1; // Star 1: cleared the level
+    if (game.lost <= game.level.starLossLimit) stars += 1; // Star 2: within star loss limit
+    if (game.timer >= game.level.starTime) stars += 1; // Star 3: met time-left threshold
+
+    const score = Math.max(
+      100,
+      1000 - 60 * game.lost + 8 * secsLeft + 150 * game.unusedTools
+    );
+    game.stars = stars;
+    game.score = score;
   }
 
   function updateBeamFit() {
@@ -250,9 +277,10 @@
 
       const endX = game.level.bin.x - 42;
       const stations = game.level.stations;
+      const ionSpeed = game.level.ionSpeed || ION_SPEED;
       const remaining = [];
       for (const ion of game.ions) {
-        const dx = ION_SPEED * dt;
+        const dx = ionSpeed * dt;
         ion.x += dx;
 
         // Apply identical thin-lens quadrupole kick when crossing a station
@@ -294,12 +322,16 @@
         .map((z) => ({ ...z, life: z.life - dt }))
         .filter((z) => z.life > 0);
 
-      if (game.timer <= 0) {
+      if (game.collected >= game.quota) {
+        calculateWinResult();
+        setState(
+          STATES.RESULT,
+          `Score ${game.score} · ${game.stars}/3 Stars · ${Math.floor(game.timer)}s left · ${game.lost} lost`
+        );
+      } else if (game.timer <= 0) {
         setState(STATES.LOSE, "Time ran out before the rice bin quota was reached.");
       } else if (game.lost >= game.lossLimit) {
-        setState(STATES.LOSE, "Too many ions hit the tube wall.");
-      } else if (game.collected >= game.quota) {
-        setState(STATES.RESULT, "Harvest saved! Rice bin quota filled.");
+        setState(STATES.LOSE, `Loss limit reached (${game.lost}/${game.lossLimit}).`);
       }
     }
   }
@@ -792,15 +824,17 @@
       case STATES.PLAY:
         drawPlay(p);
         break;
-      case STATES.RESULT:
+      case STATES.RESULT: {
+        const starStr = "★".repeat(game.stars) + "☆".repeat(3 - game.stars);
         drawOverlayCard(
           p,
           p.gold,
-          "HARVEST SAVED!",
-          game.statusBanner || `Bin Quota Reached: ${game.collected}/${game.quota}`,
-          "Click Restart to replay or Start for the next run."
+          `HARVEST SAVED! ${starStr}`,
+          game.statusBanner || `Score ${game.score} · Bin Quota: ${game.collected}/${game.quota}`,
+          `Stars: Clear | Loss ≤ ${game.level.starLossLimit} | Time ≥ ${game.level.starTime}s — Click Restart to replay`
         );
         break;
+      }
       case STATES.LOSE:
         drawOverlayCard(
           p,
