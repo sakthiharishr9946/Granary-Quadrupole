@@ -1,21 +1,77 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Granary Quadrapole</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Bangers&family=Dela+Gothic+One&family=Kosugi+Maru&family=RocknRoll+One&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="game-shell">
-    <header class="title-bar">
-      <h1 class="game-title">GRANARY <span>QUADRAPOLE</span></h1>
-      <p class="subtitle">2D Ion Beam Physics Puzzle</p>
+  <div class="manga-shell">
+    <!-- Manga Header -->
+    <header class="manga-header">
+      <div class="brand">
+        <span class="brand-badge">GQ</span>
+        <div class="brand-text">
+          <h1 class="game-title">GRANARY <span>QUADRAPOLE</span></h1>
+          <p class="subtitle">2D Ion Beam Physics Puzzle</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle light or dark theme">
+          <span class="theme-icon" aria-hidden="true">☀</span>
+          <span class="theme-label">Light</span>
+        </button>
+      </div>
     </header>
-    <div class="canvas-frame">
-      <canvas id="gameCanvas" width="1280" height="720" aria-label="Granary Quadrapole Game Canvas"></canvas>
-    </div>
-  </main>
+
+    <!-- Main 1280x720 Stage -->
+    <main class="stage-wrap">
+      <div class="canvas-frame">
+        <canvas id="gameCanvas" width="1280" height="720" aria-label="Granary Quadrapole Game Canvas"></canvas>
+      </div>
+
+      <!-- Five Action Buttons -->
+      <nav class="action-bar" aria-label="Game controls">
+        <button id="btnStart" class="manga-btn btn-pink" type="button">Start</button>
+        <button id="btnContinue" class="manga-btn btn-cyan" type="button">Continue</button>
+        <button id="btnRestart" class="manga-btn btn-gold" type="button">Restart</button>
+        <button id="btnHint" class="manga-btn btn-ink" type="button">Hint <kbd>H</kbd></button>
+        <button id="btnChapters" class="manga-btn btn-outline" type="button">Chapters</button>
+      </nav>
+    </main>
+
+    <!-- Four Help Cards -->
+    <section class="help-grid" aria-label="Quick help cards">
+      <article class="help-card card-pink">
+        <h2 class="card-title">01 · Magnet Flip</h2>
+        <p class="card-body">Click stations to toggle polarity. <strong>Pink</strong> focuses sideways; <strong>Cyan</strong> focuses vertically.</p>
+      </article>
+
+      <article class="help-card card-cyan">
+        <h2 class="card-title">02 · Live Beam</h2>
+        <p class="card-body">Watch the live beam preview inside the tube, then press <strong>Start</strong> or <kbd>Space</kbd> to release ions.</p>
+      </article>
+
+      <article class="help-card card-gold">
+        <h2 class="card-title">03 · Farm Tools</h2>
+        <p class="card-body">Press <kbd>H</kbd> for a Hint, <kbd>Q</kbd> for the Ionizer, and <kbd>E</kbd> for the Lightning Shield when ready.</p>
+      </article>
+
+      <article class="help-card card-ink">
+        <h2 class="card-title">04 · Save Harvest</h2>
+        <p class="card-body">Fill every grain bin quota before time or wall losses run out. Clear chapters in order to unlock the next.</p>
+      </article>
+    </section>
+  </div>
+
   <script src="script.js"></script>
 </body>
 </html>

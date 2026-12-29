@@ -15,32 +15,67 @@
     throw new Error("2D rendering context could not be initialized.");
   }
 
-  const COLORS = {
-    skyTop: "#1c2541",
-    skyBottom: "#2b3a67",
-    pink: "#ff4fa3",
-    cyan: "#22d3ee",
-    gold: "#fbbf24",
-    cream: "#fff8e7",
-    ink: "#10141f",
-    steel: "#334155",
+  const root = document.documentElement;
+  const themeToggle = document.getElementById("themeToggle");
+  const statusState = {
+    theme: "dark",
+    message: "1280 × 720 Manga Layout Ready — Click Start to Play",
   };
 
-  function drawSetupScreen() {
+  function getPalette() {
+    const isLight = statusState.theme === "light";
+    return {
+      skyTop: isLight ? "#fff6e5" : "#1c2541",
+      skyBottom: isLight ? "#ffe1f0" : "#2b3a67",
+      panel: isLight ? "#ffffff" : "#242e47",
+      text: isLight ? "#0f1320" : "#fff8ea",
+      stripe: isLight ? "rgba(15, 19, 32, 0.05)" : "rgba(255, 248, 234, 0.04)",
+      pink: "#ff3e9d",
+      cyan: "#00d4f5",
+      gold: "#fbbf24",
+      ink: "#0f1320",
+    };
+  }
+
+  function drawMagnetBadge(cx, cy, color, label, ink) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx + 4, cy + 4, 34, 0, Math.PI * 2);
+    ctx.fillStyle = ink;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    ctx.font = "900 30px 'Dela Gothic One', 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, cx, cy + 1);
+    ctx.restore();
+  }
+
+  function drawCanvas() {
+    const p = getPalette();
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // Background gradient (manga-style industrial twilight)
+    // Background gradient
     const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-    bg.addColorStop(0, COLORS.skyTop);
-    bg.addColorStop(1, COLORS.skyBottom);
+    bg.addColorStop(0, p.skyTop);
+    bg.addColorStop(1, p.skyBottom);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // Subtle halftone-inspired diagonal accent stripes
+    // Manga speed-stripe pattern
     ctx.save();
-    ctx.strokeStyle = "rgba(255, 248, 231, 0.04)";
-    ctx.lineWidth = 18;
-    for (let x = -CANVAS_HEIGHT; x < CANVAS_WIDTH + CANVAS_HEIGHT; x += 64) {
+    ctx.strokeStyle = p.stripe;
+    ctx.lineWidth = 20;
+    for (let x = -CANVAS_HEIGHT; x < CANVAS_WIDTH + CANVAS_HEIGHT; x += 68) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x + CANVAS_HEIGHT, CANVAS_HEIGHT);
@@ -48,58 +83,76 @@
     }
     ctx.restore();
 
-    // Accent bar (pink / cyan / gold)
-    const barY = 300;
-    const barH = 120;
-    ctx.fillStyle = COLORS.ink;
-    ctx.fillRect(140, barY + 8, CANVAS_WIDTH - 280, barH);
-    ctx.fillStyle = COLORS.steel;
-    ctx.fillRect(140, barY, CANVAS_WIDTH - 280, barH);
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = COLORS.gold;
-    ctx.strokeRect(140, barY, CANVAS_WIDTH - 280, barH);
+    // Central title banner
+    const barX = 140;
+    const barY = 278;
+    const barW = CANVAS_WIDTH - 280;
+    const barH = 142;
 
-    // Left pink magnet badge & right cyan magnet badge
-    drawMagnetBadge(210, barY + barH / 2, COLORS.pink, "P");
-    drawMagnetBadge(CANVAS_WIDTH - 210, barY + barH / 2, COLORS.cyan, "C");
+    ctx.fillStyle = p.ink;
+    ctx.fillRect(barX + 8, barY + 8, barW, barH);
+    ctx.fillStyle = p.panel;
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = p.ink;
+    ctx.strokeRect(barX, barY, barW, barH);
 
-    // Game title
+    // Side magnet badges
+    drawMagnetBadge(barX + 76, barY + barH / 2, p.pink, "P", p.ink);
+    drawMagnetBadge(barX + barW - 76, barY + barH / 2, p.cyan, "C", p.ink);
+
+    // Title text
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = "900 58px 'Trebuchet MS', 'Segoe UI', sans-serif";
-    ctx.fillStyle = COLORS.ink;
+    ctx.font = "900 54px 'Dela Gothic One', 'Bangers', 'Trebuchet MS', sans-serif";
+    ctx.fillStyle = p.ink;
     ctx.fillText("GRANARY QUADRAPOLE", CANVAS_WIDTH / 2 + 4, barY + barH / 2 + 4);
-    ctx.fillStyle = COLORS.gold;
+    ctx.fillStyle = p.gold;
     ctx.fillText("GRANARY QUADRAPOLE", CANVAS_WIDTH / 2, barY + barH / 2);
 
-    // Setup status line
-    ctx.font = "700 20px 'Trebuchet MS', 'Segoe UI', sans-serif";
-    ctx.fillStyle = COLORS.cream;
-    ctx.fillText("1280 × 720 Canvas Initialized — Project Setup Complete", CANVAS_WIDTH / 2, barY + barH + 54);
+    // Status pill
+    ctx.font = "700 20px 'RocknRoll One', 'Kosugi Maru', sans-serif";
+    ctx.fillStyle = p.text;
+    ctx.fillText(statusState.message, CANVAS_WIDTH / 2, barY + barH + 54);
   }
 
-  function drawMagnetBadge(cx, cy, color, label) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 34, 0, Math.PI * 2);
-    ctx.fillStyle = COLORS.ink;
-    ctx.fill();
+  function applyTheme(theme) {
+    statusState.theme = theme === "light" ? "light" : "dark";
+    root.setAttribute("data-theme", statusState.theme);
 
-    ctx.beginPath();
-    ctx.arc(cx - 3, cy - 3, 30, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = COLORS.cream;
-    ctx.stroke();
+    if (themeToggle) {
+      const icon = themeToggle.querySelector(".theme-icon");
+      const label = themeToggle.querySelector(".theme-label");
+      if (icon) icon.textContent = statusState.theme === "dark" ? "☀" : "☾";
+      if (label) label.textContent = statusState.theme === "dark" ? "Light" : "Dark";
+    }
 
-    ctx.font = "900 28px 'Trebuchet MS', 'Segoe UI', sans-serif";
-    ctx.fillStyle = COLORS.ink;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, cx - 3, cy - 2);
-    ctx.restore();
+    drawCanvas();
   }
 
-  drawSetupScreen();
+  if (themeToggle) {
+    themeToggle.addEventListener("click", () => {
+      applyTheme(statusState.theme === "dark" ? "light" : "dark");
+    });
+  }
+
+  const buttonMessages = {
+    btnStart: "Start — Ready to load Level 1: First Light",
+    btnContinue: "Continue — Ready to resume saved progress",
+    btnRestart: "Restart — Ready to reset current level",
+    btnHint: "Hint (H) — Alternate Pink and Cyan magnets to center the beam",
+    btnChapters: "Chapters — 5 levels planned (First Light → Storm Over Kibigaoka)",
+  };
+
+  Object.entries(buttonMessages).forEach(([id, msg]) => {
+    const btn = document.getElementById(id);
+    if (btn) {
+      btn.addEventListener("click", () => {
+        statusState.message = msg;
+        drawCanvas();
+      });
+    }
+  });
+
+  drawCanvas();
 })();
