@@ -173,7 +173,8 @@
       starLossLimit: 2,
       starTime: 35,
       ionSpeed: 250,
-      unusedTools: 0,
+      unusedTools: 1,
+      ionizerCharges: 1,
       gun: { x: 76, y: rowsY[0] },
       bin: { x: 1170, y: rowsY[2], label: "RICE", quota: 16 },
       paths: [
@@ -220,6 +221,8 @@
     stars: 0,
     score: 0,
     unusedTools: 0,
+    ionizerCharges: 0,
+    ionizerTimer: 0,
     ionSpawnTimer: 0,
     ions: [],
     zaps: [],
@@ -255,13 +258,57 @@
     game.quota = game.level.bin.quota;
     game.lost = 0;
     game.lossLimit = game.level.lossLimit;
-    game.unusedTools = game.level.unusedTools;
+    game.ionizerCharges = game.level.ionizerCharges || 0;
+    game.ionizerTimer = 0;
+    game.unusedTools = game.ionizerCharges;
     game.stars = 0;
     game.score = 0;
     game.ionSpawnTimer = 0;
     game.ions = [];
     game.zaps = [];
     updateBeamFit();
+  }
+
+  function getEffectiveTubeRadius() {
+    return game.ionizerTimer > 0 ? game.level.tubeRadius * 1.3 : game.level.tubeRadius;
+  }
+
+  function playIonizerSound() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ac = new AudioCtx();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(320, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ac.currentTime + 0.35);
+      gain.gain.setValueAtTime(0.14, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.45);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.46);
+    } catch (_) {
+      // Ignore audio errors on restricted environments
+    }
+  }
+
+  function activateIonizer() {
+    if (game.state !== STATES.PLAY) return;
+    if (game.ionizerTimer > 0) {
+      game.statusBanner = `Ionizer already active (${game.ionizerTimer.toFixed(1)}s left).`;
+      return;
+    }
+    if (game.ionizerCharges <= 0) {
+      game.statusBanner = "No Ionizer charges available in this chapter.";
+      return;
+    }
+    game.ionizerCharges -= 1;
+    game.unusedTools = game.ionizerCharges;
+    game.ionizerTimer = 5.0;
+    game.statusBanner = "IONIZER ACTIVE! Tube widened by 30% for 5.0s.";
+    playIonizerSound();
   }
 
   function calculateWinResult() {
@@ -370,6 +417,9 @@
 
     if (game.state === STATES.PLAY) {
       game.timer = Math.max(0, game.timer - dt);
+      if (game.ionizerTimer > 0) {
+        game.ionizerTimer = Math.max(0, game.ionizerTimer - dt);
+      }
 
       // Update active ion beam pulses (spawn every 0.42s with random offset/slope)
       if (game.beamActive) {
@@ -408,10 +458,11 @@
         ion.ox += ion.sdx * dx;
         ion.oy += ion.sdy * dx;
 
-        // Check tube-wall loss -> zap effect
-        if (Math.abs(ion.ox) > game.level.tubeRadius || Math.abs(ion.oy) > game.level.tubeRadius) {
+        // Check tube-wall loss -> zap effect (uses Ionizer-widened radius when active)
+        const effR = getEffectiveTubeRadius();
+        if (Math.abs(ion.ox) > effR || Math.abs(ion.oy) > effR) {
           game.lost += 1;
-          const clampedY = Math.max(-game.level.tubeRadius, Math.min(game.level.tubeRadius, ion.oy));
+          const clampedY = Math.max(-effR, Math.min(effR, ion.oy));
           game.zaps.push({
             x: ion.x,
             y: game.level.gun.y + clampedY,
@@ -492,12 +543,13 @@
   }
 
   function drawTubePaths(p) {
-    const r = game.level.tubeRadius;
+    const r = getEffectiveTubeRadius();
+    const ionized = game.ionizerTimer > 0;
 
     game.level.paths.forEach((pts) => {
       if (pts.length < 2) return;
 
-      // Outer ink border
+      // Outer ink border (glows cyan when Ionizer is active)
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -506,7 +558,7 @@
       for (let i = 1; i < pts.length; i += 1) {
         ctx.lineTo(pts[i].x, pts[i].y);
       }
-      ctx.strokeStyle = p.ink;
+      ctx.strokeStyle = ionized ? p.cyan : p.ink;
       ctx.lineWidth = r * 2 + 12;
       ctx.stroke();
 
@@ -926,6 +978,28 @@
     drawRiceBin(p);
     drawStations(p);
 
+    // Ionizer HUD chip (clickable or Q)
+    const chipX = 42;
+    const chipY = CANVAS_HEIGHT - 56;
+    const chipW = 190;
+    const chipH = 38;
+    const active = game.ionizerTimer > 0;
+    ctx.save();
+    ctx.fillStyle = active ? p.cyan : game.ionizerCharges > 0 ? p.gold : p.locked;
+    ctx.strokeStyle = p.ink;
+    ctx.lineWidth = 3;
+    ctx.fillRect(chipX, chipY, chipW, chipH);
+    ctx.strokeRect(chipX, chipY, chipW, chipH);
+    ctx.font = "900 13px 'RocknRoll One', sans-serif";
+    ctx.fillStyle = p.ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const chipLabel = active
+      ? `IONIZER ${game.ionizerTimer.toFixed(1)}s (+30%)`
+      : `Q · IONIZER (${game.ionizerCharges})`;
+    ctx.fillText(chipLabel, chipX + chipW / 2, chipY + chipH / 2);
+    ctx.restore();
+
     // Footer status / hint
     ctx.textAlign = "center";
     ctx.font = "700 18px 'Kosugi Maru', sans-serif";
@@ -1038,10 +1112,14 @@
     canvas.style.cursor = idx >= 0 && !game.level.stations[idx].locked ? "pointer" : "default";
   });
 
-  // Click-to-flip magnet stations (48px hit area)
+  // Click-to-flip magnet stations (48px hit area) + Ionizer HUD chip
   canvas.addEventListener("click", (event) => {
     if (game.state !== STATES.PLAY) return;
     const { x, y } = getCanvasCoords(event);
+    if (x >= 42 && x <= 232 && y >= CANVAS_HEIGHT - 56 && y <= CANVAS_HEIGHT - 18) {
+      activateIonizer();
+      return;
+    }
     const idx = findStationAt(x, y);
     if (idx >= 0) {
       flipStation(idx);
@@ -1096,6 +1174,8 @@
       startBeamAction();
     } else if (event.key === "h" || event.key === "H") {
       showChapter1Hint();
+    } else if (event.key === "q" || event.key === "Q") {
+      activateIonizer();
     } else if (game.state === STATES.PLAY) {
       if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         event.preventDefault();
