@@ -277,7 +277,93 @@
     };
   }
 
-  const CHAPTER_FACTORIES = [createChapter1, createChapter2, createChapter3, createChapter4];
+  function createChapter5() {
+    const pattern = "PCCPPCPPCCPCPPC"; // 15 stations, #1 (idx 0) and #7 (idx 6) locked
+    const stations = [];
+    const coords = [
+      { x: 170, y: 360 },
+      { x: 290, y: 360 },
+      { x: 410, y: 360 },
+      { x: 540, y: 200 },
+      { x: 670, y: 160 },
+      { x: 800, y: 220 },
+      { x: 930, y: 180 },
+      { x: 1060, y: 210 },
+      { x: 540, y: 470 },
+      { x: 660, y: 540 },
+      { x: 780, y: 540 },
+      { x: 890, y: 470 },
+      { x: 990, y: 520 },
+      { x: 1070, y: 520 },
+      { x: 1120, y: 510 },
+    ];
+
+    for (let i = 0; i < pattern.length; i += 1) {
+      const pt = coords[i];
+      stations.push({
+        id: i + 1,
+        x: pt.x,
+        y: pt.y,
+        s: STATION_START_X + i * STATION_STEP_X,
+        polarity: pattern[i] === "P" ? "pink" : "cyan",
+        locked: i === 0 || i === 6, // locked stations 1 and 7
+        tempLockTimer: 0,
+      });
+    }
+
+    return {
+      index: 4,
+      name: "Storm Over Kibigaoka",
+      laneY: 360,
+      tubeRadius: TUBE_RADIUS,
+      timeLimit: 90,
+      lossLimit: 8,
+      starLossLimit: 2,
+      starTime: 15,
+      ionSpeed: 290,
+      unusedTools: 2,
+      ionizerCharges: 1,
+      shieldCharges: 1,
+      dualBins: true,
+      lightning: { cycle: 10, warnLead: 2, lockDur: 4 },
+      gun: { x: 76, y: 360 },
+      bin: { x: 1170, y: 210, label: "RICE", quota: 12 },
+      wheatBin: { x: 1170, y: 510, label: "WHEAT", quota: 12 },
+      paths: [
+        [
+          { x: 76, y: 360 },
+          { x: 460, y: 360 },
+          { x: 520, y: 200 },
+          { x: 670, y: 160 },
+          { x: 800, y: 220 },
+          { x: 930, y: 180 },
+          { x: 1170, y: 210 },
+        ],
+        [
+          { x: 460, y: 360 },
+          { x: 520, y: 470 },
+          { x: 640, y: 540 },
+          { x: 800, y: 540 },
+          { x: 900, y: 470 },
+          { x: 1000, y: 520 },
+          { x: 1170, y: 510 },
+        ],
+      ],
+      hoppers: [
+        { id: 1, x: 730, y: 190, cycle: 9, closedDur: 4, warnLead: 1.5, widthRatio: 0.56, phaseOffset: 0 },
+        { id: 2, x: 720, y: 540, cycle: 9, closedDur: 4, warnLead: 1.5, widthRatio: 0.56, phaseOffset: 4.5 },
+      ],
+      stations,
+    };
+  }
+
+  const CHAPTER_FACTORIES = [
+    createChapter1,
+    createChapter2,
+    createChapter3,
+    createChapter4,
+    createChapter5,
+  ];
 
   const NEAR_OVERFLOW_RATIO = 0.88;
 
@@ -303,6 +389,12 @@
     unusedTools: 0,
     ionizerCharges: 0,
     ionizerTimer: 0,
+    shieldCharges: 0,
+    shieldTimer: 0,
+    lastTouchedIndex: 2,
+    lightningTimer: 0,
+    lightningWarn: false,
+    lightningFlash: 0,
     ionSpawnTimer: 0,
     ions: [],
     zaps: [],
@@ -342,7 +434,13 @@
     game.lossLimit = game.level.lossLimit;
     game.ionizerCharges = game.level.ionizerCharges || 0;
     game.ionizerTimer = 0;
-    game.unusedTools = game.ionizerCharges;
+    game.shieldCharges = game.level.shieldCharges || 0;
+    game.shieldTimer = 0;
+    game.unusedTools = game.ionizerCharges + game.shieldCharges;
+    game.lastTouchedIndex = 2;
+    game.lightningTimer = game.level.lightning ? game.level.lightning.cycle : 0;
+    game.lightningWarn = false;
+    game.lightningFlash = 0;
     game.stars = 0;
     game.score = 0;
     game.ionSpawnTimer = 0;
@@ -387,10 +485,32 @@
       return;
     }
     game.ionizerCharges -= 1;
-    game.unusedTools = game.ionizerCharges;
+    game.unusedTools = game.ionizerCharges + game.shieldCharges;
     game.ionizerTimer = 5.0;
     game.statusBanner = "IONIZER ACTIVE! Tube widened by 30% for 5.0s.";
     playIonizerSound();
+  }
+
+  function activateShield() {
+    if (game.state !== STATES.PLAY) return;
+    if (game.shieldTimer > 0) {
+      game.statusBanner = `Shield already active (${game.shieldTimer.toFixed(1)}s left).`;
+      return;
+    }
+    if (game.shieldCharges <= 0) {
+      game.statusBanner = "No Lightning Shield charges available in this chapter.";
+      return;
+    }
+    game.shieldCharges -= 1;
+    game.unusedTools = game.ionizerCharges + game.shieldCharges;
+    game.shieldTimer = 6.0;
+    game.statusBanner = "SHIELD ACTIVE (E)! Lightning blocked for 6.0s.";
+  }
+
+  function runSafeTestRelay() {
+    if (game.state !== STATES.PLAY) return;
+    updateBeamFit();
+    game.statusBanner = `TEST RELAY (T): Safe check — ${getFitMessage()}`;
   }
 
   function calculateWinResult() {
@@ -481,6 +601,7 @@
       return;
     }
     s.polarity = s.polarity === "pink" ? "cyan" : "pink";
+    game.lastTouchedIndex = index;
     const dir = s.polarity === "pink" ? "sideways (↔)" : "up-down (↕)";
     game.statusBanner = `Station #${s.id} → ${s.polarity.toUpperCase()} ${dir}`;
   }
@@ -501,6 +622,45 @@
       game.timer = Math.max(0, game.timer - dt);
       if (game.ionizerTimer > 0) {
         game.ionizerTimer = Math.max(0, game.ionizerTimer - dt);
+      }
+      if (game.shieldTimer > 0) {
+        game.shieldTimer = Math.max(0, game.shieldTimer - dt);
+      }
+      if (game.lightningFlash > 0) {
+        game.lightningFlash = Math.max(0, game.lightningFlash - dt);
+      }
+
+      // Tick temporary lightning locks on stations
+      for (const st of game.level.stations) {
+        if (st.tempLockTimer > 0) {
+          st.tempLockTimer = Math.max(0, st.tempLockTimer - dt);
+          if (st.tempLockTimer === 0) {
+            st.locked = false;
+          }
+        }
+      }
+
+      // Periodic lightning in Storm Over Kibigaoka (every 10s, 2s warn, 4s lock)
+      if (game.level.lightning) {
+        const lg = game.level.lightning;
+        game.lightningTimer -= dt;
+        game.lightningWarn = game.lightningTimer <= lg.warnLead && game.lightningTimer > 0;
+        if (game.lightningTimer <= 0) {
+          game.lightningTimer = lg.cycle;
+          game.lightningWarn = false;
+          game.lightningFlash = 0.4;
+          if (game.shieldTimer > 0) {
+            game.statusBanner = "SHIELD BLOCKED THE LIGHTNING STRIKE!";
+          } else {
+            const target = game.level.stations[game.lastTouchedIndex];
+            if (target && !target.locked) {
+              target.polarity = target.polarity === "pink" ? "cyan" : "pink";
+              target.locked = true;
+              target.tempLockTimer = lg.lockDur;
+              game.statusBanner = `LIGHTNING! Station #${target.id} flipped & locked for ${lg.lockDur}s!`;
+            }
+          }
+        }
       }
 
       // Update active ion beam pulses (spawn every 0.42s with random offset/slope)
@@ -1120,6 +1280,46 @@
     ctx.fillText(chipLabel, chipX + chipW / 2, chipY + chipH / 2);
     ctx.restore();
 
+    // Shield HUD chip (E) for lightning chapters
+    if (game.level.lightning) {
+      const sx = chipX + chipW + 14;
+      const sActive = game.shieldTimer > 0;
+      ctx.save();
+      ctx.fillStyle = sActive ? p.pink : game.shieldCharges > 0 ? p.cyan : p.locked;
+      ctx.strokeStyle = p.ink;
+      ctx.lineWidth = 3;
+      ctx.fillRect(sx, chipY, 170, chipH);
+      ctx.strokeRect(sx, chipY, 170, chipH);
+      ctx.font = "900 13px 'RocknRoll One', sans-serif";
+      ctx.fillStyle = p.ink;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const sLabel = sActive
+        ? `SHIELD ${game.shieldTimer.toFixed(1)}s`
+        : `E · SHIELD (${game.shieldCharges})`;
+      ctx.fillText(sLabel, sx + 85, chipY + chipH / 2);
+      ctx.restore();
+
+      if (game.lightningWarn) {
+        ctx.save();
+        ctx.font = "900 18px 'Bangers', 'Dela Gothic One', sans-serif";
+        ctx.fillStyle = p.gold;
+        ctx.textAlign = "center";
+        ctx.fillText(
+          `⚡ LIGHTNING IN ${game.lightningTimer.toFixed(1)}s!`,
+          CANVAS_WIDTH / 2,
+          104
+        );
+        ctx.restore();
+      }
+      if (game.lightningFlash > 0) {
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 248, 234, 0.35)";
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        ctx.restore();
+      }
+    }
+
     // Footer status / hint
     ctx.textAlign = "center";
     ctx.font = "700 18px 'Kosugi Maru', sans-serif";
@@ -1240,6 +1440,10 @@
       activateIonizer();
       return;
     }
+    if (game.level.lightning && x >= 246 && x <= 416 && y >= CANVAS_HEIGHT - 56 && y <= CANVAS_HEIGHT - 18) {
+      activateShield();
+      return;
+    }
     const idx = findStationAt(x, y);
     if (idx >= 0) {
       flipStation(idx);
@@ -1296,6 +1500,10 @@
       showChapter1Hint();
     } else if (event.key === "q" || event.key === "Q") {
       activateIonizer();
+    } else if (event.key === "e" || event.key === "E") {
+      activateShield();
+    } else if (event.key === "t" || event.key === "T") {
+      runSafeTestRelay();
     } else if (game.state === STATES.PLAY) {
       if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         event.preventDefault();
